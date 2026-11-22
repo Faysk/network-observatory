@@ -41,6 +41,31 @@ def empty_snapshot():
       'network':dict.fromkeys(('interface','ip','ssid','signalDbm','linkMbps','rxMbps','txMbps','latencyMs','packetLossPercent','connected')),
       'storage':[],'services':[],'events':[],'diagnostics':{},'availability':{},'source':'termux-host-readonly','quality':'starting'}
 
+def fat32_file_guard(main_db, host_db, mounts=None, resolved_path=None):
+    """Warn before a SQLite file reaches the FAT32 4 GiB ceiling; never modify data."""
+    resolved = resolved_path or Path(main_db).resolve().as_posix()
+    parts = resolved.split("/")
+    if len(parts) < 4 or parts[1] != "storage": return None
+    target = "/mnt/media_rw/" + parts[2]
+    if mounts is None: mounts = read("/proc/mounts") or ""
+    on_fat32 = False
+    for line in mounts.splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and fields[1] == target and fields[2] == "sdfat" and "fs=vfat:32" in fields[3]:
+            on_fat32 = True
+            break
+    if not on_fat32: return None
+    cap = (1 << 32) - 1
+    files = []
+    for filename, path in (("observatory.db", main_db), ("host-telemetry.db", host_db)):
+        try: used = Path(path).stat().st_size
+        except OSError: used = 0
+        remaining = max(0, cap - used)
+        status = "critical" if remaining < 256 * 1024**2 else "warning" if remaining < 1536 * 1024**2 else "ok"
+        files.append({"name": filename, "bytes": used, "remainingBytes": remaining, "status": status})
+    level = "critical" if any(f["status"] == "critical" for f in files) else "warning" if any(f["status"] == "warning" for f in files) else "ok"
+    return {"filesystem": "FAT32", "limitBytes": cap, "status": level, "files": files, "policy": "warn-only; preserve all historical data"}
+
 class HostMonitor:
     def __init__(self, db_path, port=8767, interval=60):
         self.main_db=Path(db_path);self.path=self.main_db.parent/'host-telemetry.db'
@@ -260,6 +285,7 @@ class HostMonitor:
         s['details']['hostDatabase']={'bytes':size(self.path),'walBytes':size(Path(str(self.path)+'-wal'))}
         s['diagnostics']['lowStorage']=[v['id'] for v in s['storage'] if v.get('availableBytes',0)<(2 if v['id']=='internal' else 1)*1024**3]
         s['diagnostics']['internalReserveBytes']=2147483648
+        s['diagnostics']['fat32FileGuard']=fat32_file_guard(self.main_db,self.path)
         s['diagnostics']['storagePolicy']='No automatic deletion; failed writes reported in historyError.'
         if agent['status']=='ok':
             for name,key,unit in [('memory.vmstat','vmstat','kernel counters'),('cpu.loadavg','loadavg','runnable tasks'),('disk.counters','disk','sectors and counts')]:
