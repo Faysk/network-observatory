@@ -32,6 +32,23 @@ def resolve_vault_root(raw=None):
     return root
 
 VALT = resolve_vault_root(os.environ.get("FNO_VAULT_ROOT"))
+
+def vault_local_request(client_ip, hosts):
+    """Require loopback peer and loopback Host; a LAN allowlist is not Vault auth."""
+    try:
+        if not ipaddress.ip_address(client_ip).is_loopback or len(hosts) != 1:
+            return False
+        host = urlsplit("//" + hosts[0])
+        if host.username or host.password or host.path or host.query or host.fragment:
+            return False
+        if host.port is not None and not 1 <= host.port <= 65535:
+            return False
+        if host.hostname == "localhost":
+            return True
+        return ipaddress.ip_address(host.hostname).is_loopback
+    except (ValueError, TypeError):
+        return False
+
 # Avoid unbounded simultaneous long-running, read-only archive exports on S7.
 EXPORT_SLOTS = threading.BoundedSemaphore(4)
 # ThreadingHTTPServer spawns a thread per connection; cap expensive API reads.
@@ -319,6 +336,11 @@ class Handler(BaseHTTPRequestHandler):
         if path.scheme or path.netloc:
             return self.error_json(403, 'Proxy requests are not supported')
         try:
+            if path.path == '/valt' or path.path.startswith('/valt/'):
+                # Documents are not part of the LAN telemetry trust boundary.
+                # Use an authenticated SSH tunnel; do not reverse-proxy this route.
+                if not vault_local_request(self.client_address[0], self.headers.get_all('Host') or []):
+                    return self.error_json(403, 'Vault requires local access via an authenticated tunnel')
             if path.path in ('/', '/router', '/s7', '/valt'):
                 destination = '/router/' if path.path == '/' else path.path + '/'
                 self.send_response(302); self.send_header('Location', destination); self.end_headers(); return

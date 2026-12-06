@@ -21,3 +21,7 @@ Recovery date: 2026-11-22. Card UUID: B076-CB73, Android sdfat fs=vfat:32.
 - Verify Termux:Boot and USB-only CPU agent after every reboot.
 
 This note does not assert one-year historical retention is feasible uncompressed on a 32 GB FAT32 card.
+
+## Vault recovery access
+
+Configure FNO_VAULT_ROOT only for the dedicated private document directory. Vault requests require a loopback peer and loopback Host, unlike LAN telemetry. Use the existing authenticated SSH local-forward workflow. Do not expose this route through a public or LAN reverse proxy. Keep the Vault offline until both access checks and the data root are validated on-device.

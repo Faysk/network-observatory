@@ -183,6 +183,22 @@ class HttpTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as error:self.request('/router/../config/login.txt')
         self.assertIn(error.exception.code,(403,404))
 
+    def test_vault_rejects_lan_even_when_telemetry_allows_it(self):
+        from app.server import vault_local_request
+        self.assertTrue(vault_local_request('127.0.0.1', ['localhost:8767']))
+        self.assertTrue(vault_local_request('::1', ['[::1]:8767']))
+        self.assertFalse(vault_local_request('192.168.1.3', ['localhost:8767']))
+        self.assertFalse(vault_local_request('127.0.0.1', ['192.168.1.2:8767']))
+        for hosts in ([], ['localhost', 'localhost'], ['localhost@evil.example'],
+                      ['localhost:0'], ['localhost/path'], ['public.example']):
+            self.assertFalse(vault_local_request('127.0.0.1', hosts))
+        with patch('app.server.vault_local_request', return_value=False):
+            for path in ('/valt', '/valt/', '/valt/assets/index.js'):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    self.request(path)
+                self.assertEqual(error.exception.code, 403)
+            self.assertEqual(self.request('/router/')[0], 200)
+
     def test_explicit_vault_root(self):
         from app.server import resolve_vault_root, STATIC
         self.assertEqual(resolve_vault_root(None), STATIC.parent.parent / 'sites' / 'valt')
