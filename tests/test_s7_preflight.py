@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import json
 import sqlite3
@@ -13,7 +14,7 @@ class S7PreflightTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.root=Path(self.tmp.name)
         self.db=self.root/'router.db'
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute('CREATE TABLE synthetic_readings(id INTEGER PRIMARY KEY, value TEXT)')
             db.execute('INSERT INTO synthetic_readings(value) VALUES(?)',('private-mac-02:00:00',))
 
@@ -62,6 +63,28 @@ class S7PreflightTests(unittest.TestCase):
         self.assertEqual(report['result'],'fail')
         self.assertIn('host_sqlite',[r['name'] for r in report['checks']])
         self.assertEqual(next(x for x in report['checks'] if x['name']=='collector')['status'],'fail')
+
+    def test_fat32_capacity_tracks_individual_files_and_missing_db(self):
+        from types import SimpleNamespace
+        def stat(path):
+            if str(path).endswith("-wal"):
+                return SimpleNamespace(st_size=preflight.FAT32_LIMIT-100)
+            if str(path).endswith(("-journal", "-shm")):
+                raise FileNotFoundError()
+            return SimpleNamespace(st_size=preflight.FAT32_LIMIT-1024*1024*1024)
+        with patch.object(Path, "stat", autospec=True, side_effect=stat):
+            results=preflight.fat32_capacity(self.db, "router_fat32")
+        self.assertEqual([r["status"] for r in results], ["warn", "fail"])
+        self.assertEqual(results[1]["remaining_bytes"], 100)
+        self.assertNotIn(str(self.root), json.dumps(results))
+        self.assertEqual(preflight.fat32_capacity(self.root/"missing.db", "host_fat32")[0]["status"], "fail")
+
+    def test_fat32_preflight_is_explicit_and_read_only(self):
+        before=hashlib.sha256(self.db.read_bytes()).digest()
+        report=preflight.run_preflight(str(self.db), str(self.db), self.root,
+                                      min_free_mib=0, skip_api=True, fat32=True)
+        self.assertEqual(next(r for r in report["checks"] if r["name"]=="router_fat32_db")["status"], "ok")
+        self.assertEqual(hashlib.sha256(self.db.read_bytes()).digest(), before)
 
     def test_cli_exit_codes_never_print_paths(self):
         import io
