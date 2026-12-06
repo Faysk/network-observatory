@@ -19,7 +19,19 @@ from urllib.parse import parse_qs, urlsplit, unquote
 from . import core, request_timing
 
 STATIC = Path(__file__).resolve().parent / "static"
-VALT = STATIC.parent.parent / "sites" / "valt"
+def resolve_vault_root(raw=None):
+    """Explicit local deployment path; never search for documents."""
+    if raw is None or not raw.strip():
+        return STATIC.parent.parent / "sites" / "valt"
+    path = Path(raw)
+    if not path.is_absolute():
+        raise ValueError("FNO_VAULT_ROOT must be an absolute path")
+    root = path.resolve()
+    if root == Path(root.anchor):
+        raise ValueError("FNO_VAULT_ROOT must not be a filesystem root")
+    return root
+
+VALT = resolve_vault_root(os.environ.get("FNO_VAULT_ROOT"))
 # Avoid unbounded simultaneous long-running, read-only archive exports on S7.
 EXPORT_SLOTS = threading.BoundedSemaphore(4)
 # ThreadingHTTPServer spawns a thread per connection; cap expensive API reads.
