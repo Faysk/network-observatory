@@ -183,6 +183,18 @@ class HttpTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as error:self.request('/router/../config/login.txt')
         self.assertIn(error.exception.code,(403,404))
 
+    def test_explicit_vault_root(self):
+        from app.server import resolve_vault_root, STATIC
+        self.assertEqual(resolve_vault_root(None), STATIC.parent.parent / 'sites' / 'valt')
+        self.assertEqual(resolve_vault_root('  '), resolve_vault_root(None))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            self.assertEqual(resolve_vault_root(str(root)), root)
+            with self.assertRaises(ValueError):
+                resolve_vault_root(root.anchor)
+        with self.assertRaises(ValueError):
+            resolve_vault_root('relative/vault')
+
     def test_valt_static_namespace(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);(root/'index.html').write_text('<title>Vault fixture</title>')
