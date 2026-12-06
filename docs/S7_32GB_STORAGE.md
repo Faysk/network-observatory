@@ -25,3 +25,7 @@ This note does not assert one-year historical retention is feasible uncompressed
 ## Vault recovery access
 
 Configure FNO_VAULT_ROOT only for the dedicated private document directory. Vault requests require a loopback peer and loopback Host, unlike LAN telemetry. Use the existing authenticated SSH local-forward workflow. Do not expose this route through a public or LAN reverse proxy. Keep the Vault offline until both access checks and the data root are validated on-device.
+
+## Offline capacity preflight
+
+Use the existing tools/s7_preflight.py with --router-db and --host-db pointing at the existing databases, --fat32 and --skip-api when the HTTP service is offline. The explicit FAT32 mode checks each database and WAL, rollback journal and SHM file independently, with warning below 1536 MiB and failure below 256 MiB remaining. It does not scan historical payloads, change retention, vacuum, migrate or delete files. A successful preflight is not a partitioning solution or an integrity certification.

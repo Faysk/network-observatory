@@ -39,6 +39,29 @@ def sqlite_readonly(path):
         return check('sqlite','fail','Read-only SQLite probe unavailable')
 
 
+FAT32_LIMIT = (1 << 32) - 1
+
+def fat32_capacity(path, name):
+    """Check individual SQLite files, not their aggregate size. Never write."""
+    results = []
+    for suffix in ("", "-wal", "-journal", "-shm"):
+        file = Path(str(path) + suffix)
+        label = name + (suffix or "_db")
+        try:
+            size = file.stat().st_size
+        except FileNotFoundError:
+            if not suffix:
+                results.append(check(label, "fail", "Database file missing"))
+            continue
+        except OSError:
+            results.append(check(label, "fail", "File size unavailable"))
+            continue
+        remaining = max(0, FAT32_LIMIT - size)
+        status = "fail" if remaining < 256*MIB else "warn" if remaining < 1536*MIB else "ok"
+        results.append({**check(label, status, "FAT32 per-file limit; read-only measurement"),
+                        "bytes": size, "remaining_bytes": remaining, "limit_bytes": FAT32_LIMIT})
+    return results
+
 def local_status(origin):
     parsed=urllib.parse.urlsplit(origin)
     if (parsed.scheme!='http' or parsed.hostname not in ('127.0.0.1','::1','localhost')
@@ -66,7 +89,7 @@ def local_status(origin):
 
 
 def run_preflight(router_db,host_db=None,internal_dir=None,origin='http://127.0.0.1:8765',
-                  min_free_mib=2048,skip_api=False):
+                  min_free_mib=2048,skip_api=False,fat32=False):
     results=[]
     home=Path(internal_dir) if internal_dir is not None else Path.home()
     try:
@@ -99,6 +122,12 @@ def run_preflight(router_db,host_db=None,internal_dir=None,origin='http://127.0.
     else:
         results.append(check('host_sqlite','warn','Host database was not supplied'))
 
+    if fat32:
+        if db_path is not None:
+            results.extend(fat32_capacity(db_path, 'router_fat32'))
+        if host_db:
+            results.extend(fat32_capacity(Path(host_db), 'host_fat32'))
+
     if skip_api:
         results.append(check('local_api','warn','API check explicitly skipped'))
     else:
@@ -130,12 +159,13 @@ def main(argv=None):
     parser.add_argument('--min-internal-free-mib',type=int,default=2048)
     parser.add_argument('--origin',default='http://127.0.0.1:8765')
     parser.add_argument('--skip-api',action='store_true')
+    parser.add_argument('--fat32',action='store_true',help='Explicitly apply FAT32 per-file capacity limits to both databases and SQLite sidecars')
     args=parser.parse_args(argv)
     if not 0<=args.min_internal_free_mib<=1024*1024:
         parser.error('Invalid reserve threshold')
     try:
         report=run_preflight(args.router_db,args.host_db,args.internal_dir,args.origin,
-                             args.min_internal_free_mib,args.skip_api)
+                             args.min_internal_free_mib,args.skip_api,args.fat32)
     except ValueError:
         parser.error('Invalid preflight configuration')
     print(json.dumps(report,ensure_ascii=False,indent=2))
